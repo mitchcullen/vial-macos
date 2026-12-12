@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import ssl
 import certifi
+import json
 import os
 
 if ssl.get_default_verify_paths().cafile is None:
@@ -55,7 +56,29 @@ class UncaughtHook(QtCore.QObject):
             self._exception_caught.emit(log_msg)
         sys._excepthook(exc_type, exc_value, exc_traceback)
 
+def _pyinstaller_resource_dir():
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass and os.path.exists(os.path.join(meipass, "build_settings.json")):
+            return meipass
+    return None
+
+
 class VialApplicationContext(ApplicationContext):
+    def get_resource(self, *rel_path):
+        resource_dir = _pyinstaller_resource_dir()
+        if resource_dir is not None:
+            return os.path.join(resource_dir, *rel_path)
+        return super().get_resource(*rel_path)
+
+    @cached_property
+    def build_settings(self):
+        resource_dir = _pyinstaller_resource_dir()
+        if resource_dir is not None:
+            with open(os.path.join(resource_dir, "build_settings.json"), "r") as inf:
+                return json.load(inf)
+        return super().build_settings
+
     @cached_property
     def app(self):
         # Override the app definition in order to set WM_CLASS.
@@ -76,10 +99,17 @@ if __name__ == '__main__':
 
         linux_keystroke_recorder()
     else:
+        smoke_test = sys.argv[1:] == ["--smoke-test"]
+        if smoke_test:
+            from hidproxy import hid
+            hid.enumerate = lambda: []
         appctxt = VialApplicationContext()       # 1. Instantiate ApplicationContext
         init_logger()
         qt_exception_hook = UncaughtHook()
         window = MainWindow(appctxt)
         window.show()
+        if smoke_test:
+            print("vial-macos window ready", flush=True)
+            QtCore.QTimer.singleShot(750, window.close)
         exit_code = appctxt.app.exec_()      # 2. Invoke appctxt.app.exec_()
         sys.exit(exit_code)
